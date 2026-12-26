@@ -7,6 +7,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { InstallAppSection } from './InstallAppSection';
 import type {
   MacroAction,
   RemoteButtonConfig,
@@ -26,7 +27,7 @@ interface MacrosProfileViewProps {
   onNotify: (message: string, tone?: 'ok' | 'info' | 'error') => void;
 }
 
-const LOCAL_BRIDGE_SNIPPET = `// bridge.mjs — شغّله على كمبيوترك المتصل بنفس الواي فاي مع شاشة شارب
+const LOCAL_BRIDGE_SNIPPET = `// bridge.mjs — Run on a device connected to the same Wi-Fi as your Sharp TV
 // npm i express cors  &&  node bridge.mjs
 import { execFile } from 'node:child_process';
 import express from 'express';
@@ -340,6 +341,9 @@ export function MacrosProfileView({
           />
         </div>
       </section>
+
+      {/* Install as Android App / Export APK */}
+      <InstallAppSection onNotify={onNotify} />
 
       {/* Local Wi-Fi Bridge Helper */}
       <section className="space-y-3">

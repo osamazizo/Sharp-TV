@@ -140,7 +140,7 @@ export interface RemoteProfile {
   settings: ResponseSettings;
 }
 
-export type AppView = 'remote' | 'network' | 'signals' | 'profile';
+export type AppView = 'remote' | 'settings';
 
 export interface DiscoveryResponse {
   ok: boolean;

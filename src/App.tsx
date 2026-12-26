@@ -1,13 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ButtonsSettingsPage } from './components/ButtonsSettingsPage';
 import { HeaderBar } from './components/HeaderBar';
-import { MacrosProfileView } from './components/MacrosProfileView';
-import { NetworkView } from './components/NetworkView';
+import { OfflineIndicator } from './components/InstallAppSection';
+import { ModeAndTvBar } from './components/ModeAndTvBar';
 import { RemoteControl } from './components/RemoteControl';
 import { SignalEditModal } from './components/SignalEditModal';
-import { SignalEditorView } from './components/SignalEditorView';
-import { TvPreviewPanel } from './components/TvPreviewPanel';
 import {
-  DEFAULT_MACROS,
   DEFAULT_RESPONSE_SETTINGS,
   DEFAULT_SHARP_BUTTONS,
   INITIAL_TV_STATE,
@@ -15,8 +13,6 @@ import {
 import type {
   AppView,
   ButtonSignalConfig,
-  CommandLogEntry,
-  MacroAction,
   RemoteButtonConfig,
   ResponseSettings,
   SignalProtocol,
@@ -24,6 +20,12 @@ import type {
   TvState,
 } from './types/remote';
 import { playTactileClick, triggerHaptic } from './utils/feedback';
+import type { TransmitMode } from './utils/irEncoder';
+import {
+  encodeNecHex,
+  encodeSharp15Bit,
+  transmitNativeIr,
+} from './utils/irEncoder';
 import {
   applyCommandToTvState,
   exportProfileJson,
@@ -37,8 +39,8 @@ const STORAGE_KEYS = {
   buttons: 'sharp_aquos_buttons_v1',
   devices: 'sharp_aquos_devices_v1',
   activeDeviceId: 'sharp_aquos_active_device_v1',
-  macros: 'sharp_aquos_macros_v1',
   settings: 'sharp_aquos_settings_v1',
+  transmitMode: 'sharp_aquos_transmit_mode_v1',
 };
 
 function readStorage<T>(key: string, fallback: T): T {
@@ -53,6 +55,9 @@ function readStorage<T>(key: string, fallback: T): T {
 
 export default function App() {
   const [activeView, setActiveView] = useState<AppView>('remote');
+  const [transmitMode, setTransmitMode] = useState<TransmitMode>(() =>
+    readStorage<TransmitMode>(STORAGE_KEYS.transmitMode, 'wifi'),
+  );
   const [buttons, setButtons] = useState<RemoteButtonConfig[]>(() =>
     readStorage(STORAGE_KEYS.buttons, DEFAULT_SHARP_BUTTONS),
   );
@@ -64,17 +69,12 @@ export default function App() {
     const savedId = readStorage<string | null>(STORAGE_KEYS.activeDeviceId, null);
     return savedId ?? 'sim-sharp-65-living';
   });
-  const [macros, setMacros] = useState<MacroAction[]>(() =>
-    readStorage(STORAGE_KEYS.macros, DEFAULT_MACROS),
-  );
   const [settings, setSettings] = useState<ResponseSettings>(() => ({
     ...DEFAULT_RESPONSE_SETTINGS,
     ...readStorage<Partial<ResponseSettings>>(STORAGE_KEYS.settings, {}),
   }));
 
   const [tvState, setTvState] = useState<TvState>(INITIAL_TV_STATE);
-  const [logs, setLogs] = useState<CommandLogEntry[]>([]);
-  const [editMode, setEditMode] = useState(false);
   const [editingButton, setEditingButton] = useState<RemoteButtonConfig | null>(null);
   const [ledPulseId, setLedPulseId] = useState(0);
   const [toast, setToast] = useState<{ message: string; tone: 'ok' | 'info' | 'error' } | null>(null);
@@ -90,12 +90,19 @@ export default function App() {
     [buttons],
   );
 
-  // Persist user customizations locally for zero-latency boot
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.transmitMode, JSON.stringify(transmitMode));
+    } catch {
+      // ignore
+    }
+  }, [transmitMode]);
+
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_KEYS.buttons, JSON.stringify(buttons));
     } catch {
-      // ignore storage quota errors
+      // ignore
     }
   }, [buttons]);
 
@@ -117,14 +124,6 @@ export default function App() {
 
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEYS.macros, JSON.stringify(macros));
-    } catch {
-      // ignore
-    }
-  }, [macros]);
-
-  useEffect(() => {
-    try {
       window.localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
     } catch {
       // ignore
@@ -139,7 +138,7 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
       toastTimerRef.current = null;
-    }, 2800);
+    }, 2400);
   }, []);
 
   const handlePressButton = useCallback(
@@ -157,10 +156,7 @@ export default function App() {
         triggerHaptic(button.id === 'power' ? 18 : 10);
       }
       setLedPulseId((v) => v + 1);
-
-      if (settings.optimisticUi) {
-        setTvState((prev) => applyCommandToTvState(prev, button, 1));
-      }
+      setTvState((prev) => applyCommandToTvState(prev, button, 1));
 
       if (button.signal.delayMs > 0) {
         await new Promise((resolve) =>
@@ -168,45 +164,33 @@ export default function App() {
         );
       }
 
+      if (transmitMode === 'ir') {
+        const pulse =
+          button.signal.protocol === 'ir_nec'
+            ? encodeNecHex(button.signal.irNecHex, button.signal.repeatCount)
+            : encodeSharp15Bit(
+                button.signal.irSharpAddress,
+                button.signal.irSharpCommand,
+                button.signal.repeatCount,
+              );
+        const irResult = transmitNativeIr(pulse);
+        notify(irResult.message, irResult.sent ? 'ok' : 'info');
+        return;
+      }
+
       const result = await dispatchRemoteCommand(
         activeDevice,
         button,
         settings.commandTimeoutMs,
       );
-
-      setTvState((prev) =>
-        settings.optimisticUi
-          ? {
-              ...prev,
-              lastResponseMs: Math.round(result.responseMs),
-              lastSignalCode: result.payload,
-            }
-          : applyCommandToTvState(prev, button, result.responseMs),
-      );
-
-      setLogs((prev) => [
-        {
-          id: `${button.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          buttonId: button.id,
-          labelAr: button.labelAr,
-          protocol: button.signal.protocol,
-          payload: result.payload,
-          responseMs: result.responseMs,
-          status: result.status,
-          detail: result.detail,
-          timestamp: Date.now(),
-        },
-        ...prev.slice(0, 29),
-      ]);
-
       if (!result.ok && result.detail) {
         notify(result.detail, 'error');
       }
     },
-    [activeDevice, notify, settings],
+    [activeDevice, notify, settings, transmitMode],
   );
 
-  // Fast global keyboard shortcuts while in remote view
+  // Fast keyboard shortcuts while on main remote page
   useEffect(() => {
     if (!settings.keyboardEnabled || activeView !== 'remote' || editingButton) return;
 
@@ -221,22 +205,25 @@ export default function App() {
       ) {
         return;
       }
-
       const matched = buttons.find(
         (btn) => btn.shortcutKey && btn.shortcutKey.toLowerCase() === e.key.toLowerCase(),
       );
       if (!matched) return;
       e.preventDefault();
-      handlePressButton(matched);
+      void handlePressButton(matched);
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeView, buttons, editingButton, handlePressButton, settings.keyboardEnabled]);
 
+  const handleQuickUpdateSignal = (id: string, patch: Partial<ButtonSignalConfig>) => {
+    setButtons((prev) => mergeButtonPatch(prev, id, patch));
+  };
+
   const handleSaveSignal = (id: string, signal: ButtonSignalConfig, labelAr: string) => {
     setButtons((prev) => mergeButtonPatch(prev, id, signal, labelAr));
-    notify(`تم حفظ إشارة «${labelAr}» بنجاح`, 'ok');
+    notify(`تم حفظ إشارة «${labelAr}»`, 'ok');
   };
 
   const handleResetSignal = (id: string) => {
@@ -257,7 +244,7 @@ export default function App() {
         signal: { ...btn.signal, protocol },
       })),
     );
-    notify('تم تحديث بروتوكول الإرسال لكل الأزرار', 'ok');
+    notify('تم تطبيق البروتوكول على كل الأزرار', 'ok');
   };
 
   const handleMergeDiscovered = (found: TvDevice[]) => {
@@ -275,31 +262,8 @@ export default function App() {
     setDevices((prev) => [device, ...prev]);
   };
 
-  const handleRemoveDevice = (id: string) => {
-    setDevices((prev) => prev.filter((d) => d.id !== id));
-    if (activeDeviceId === id) {
-      setActiveDeviceId('sim-sharp-65-living');
-    }
-    notify('تمت إزالة الشاشة من القائمة', 'info');
-  };
-
   const handleMarkPaired = (id: string) => {
     setDevices((prev) => prev.map((d) => (d.id === id ? { ...d, paired: true } : d)));
-  };
-
-  const handleRunMacro = async (macro: MacroAction) => {
-    setActiveView('remote');
-    notify(`جاري تشغيل ماكرو «${macro.name}»`, 'info');
-    const btnMap = new Map(buttons.map((b) => [b.id, b]));
-    for (const step of macro.steps) {
-      const btn = btnMap.get(step.buttonId);
-      if (btn) {
-        await handlePressButton(btn);
-      }
-      if (step.delayAfterMs > 0) {
-        await new Promise((r) => window.setTimeout(r, step.delayAfterMs));
-      }
-    }
   };
 
   const handleExportProfile = () => {
@@ -309,7 +273,7 @@ export default function App() {
       tvModel: activeDevice?.model || 'Sharp 65" Android TV',
       exportedAt: new Date().toISOString(),
       buttons,
-      macros,
+      macros: [],
       settings,
     });
     const blob = new Blob([json], { type: 'application/json' });
@@ -329,11 +293,8 @@ export default function App() {
       return;
     }
     setButtons(parsed.profile.buttons);
-    if (parsed.profile.macros.length > 0) {
-      setMacros(parsed.profile.macros);
-    }
     setSettings(parsed.profile.settings);
-    notify(`تم استيراد «${parsed.profile.name}» بنجاح`, 'ok');
+    notify(`تم استيراد «${parsed.profile.name}»`, 'ok');
   };
 
   return (
@@ -341,16 +302,30 @@ export default function App() {
       <HeaderBar
         activeView={activeView}
         onChangeView={setActiveView}
-        activeDevice={activeDevice}
+        transmitMode={transmitMode}
+        activeTvName={activeDevice?.name || 'اختر الشاشة'}
         customizedCount={customizedCount}
       />
 
-      <main className="mx-auto max-w-[1240px] px-4 pb-24 pt-6 sm:px-6 md:pb-12 lg:pt-8">
+      <main className="mx-auto max-w-[1160px] px-4 pb-24 pt-5 sm:px-6 sm:pb-12 sm:pt-7">
         {activeView === 'remote' ? (
-          <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-[380px_1fr] lg:gap-12">
+          <div className="flex flex-col items-center">
+            <ModeAndTvBar
+              transmitMode={transmitMode}
+              onChangeMode={setTransmitMode}
+              devices={devices}
+              activeDevice={activeDevice}
+              onSelectDevice={(dev) => setActiveDeviceId(dev.id)}
+              onMergeDiscovered={handleMergeDiscovered}
+              onAddManualDevice={handleAddManualDevice}
+              onMarkPaired={handleMarkPaired}
+              onNotify={notify}
+            />
+
             <RemoteControl
               buttons={buttons}
-              editMode={editMode}
+              editMode={false}
+              showToolbar={false}
               isTvPlaying={tvState.isPlaying}
               isTvMuted={tvState.muted}
               isRecording={tvState.isRecording}
@@ -359,61 +334,24 @@ export default function App() {
               showSignalCode={settings.showSignalCodeOnRemote}
               onPress={handlePressButton}
               onEditButton={setEditingButton}
-              onToggleEditMode={() => setEditMode((v) => !v)}
-            />
-
-            <TvPreviewPanel
-              tvState={tvState}
-              activeDevice={activeDevice}
-              logs={logs}
-              buttons={buttons}
-              onEditButton={setEditingButton}
-              onOpenNetwork={() => setActiveView('network')}
-              onClearLogs={() => setLogs([])}
+              onToggleEditMode={() => setActiveView('settings')}
             />
           </div>
-        ) : null}
-
-        {activeView === 'network' ? (
-          <NetworkView
-            devices={devices}
-            activeDeviceId={activeDevice?.id ?? null}
-            onSelectDevice={(dev) => {
-              setActiveDeviceId(dev.id);
-              setActiveView('remote');
-            }}
-            onMergeDiscovered={handleMergeDiscovered}
-            onAddManualDevice={handleAddManualDevice}
-            onRemoveDevice={handleRemoveDevice}
-            onMarkPaired={handleMarkPaired}
-            onNotify={notify}
-          />
-        ) : null}
-
-        {activeView === 'signals' ? (
-          <SignalEditorView
-            buttons={buttons}
-            onEditButton={setEditingButton}
-            onTestFire={handlePressButton}
-            onResetAll={handleResetAllSignals}
-            onBulkProtocol={handleBulkProtocol}
-          />
-        ) : null}
-
-        {activeView === 'profile' ? (
-          <MacrosProfileView
-            macros={macros}
+        ) : (
+          <ButtonsSettingsPage
             buttons={buttons}
             settings={settings}
-            onRunMacro={handleRunMacro}
-            onAddMacro={(m) => setMacros((prev) => [...prev, m])}
-            onDeleteMacro={(id) => setMacros((prev) => prev.filter((m) => m.id !== id))}
+            onQuickUpdateSignal={handleQuickUpdateSignal}
+            onOpenFullEditor={setEditingButton}
+            onResetSingle={handleResetSignal}
+            onResetAll={handleResetAllSignals}
+            onTestFire={handlePressButton}
+            onBulkProtocol={handleBulkProtocol}
             onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
             onExportProfile={handleExportProfile}
             onImportProfile={handleImportProfile}
-            onNotify={notify}
           />
-        ) : null}
+        )}
       </main>
 
       <SignalEditModal
@@ -424,11 +362,13 @@ export default function App() {
         onTestFire={handlePressButton}
       />
 
+      <OfflineIndicator />
+
       {toast ? (
         <div
           role="status"
           aria-live="polite"
-          className={`fixed bottom-20 left-1/2 z-50 -translate-x-1/2 whitespace-nowrap rounded-xl border px-4 py-2.5 text-xs font-medium shadow-xl backdrop-blur-md md:bottom-6 ${
+          className={`fixed bottom-20 left-1/2 z-50 -translate-x-1/2 max-w-[92vw] truncate rounded-xl border px-4 py-2 text-xs font-medium shadow-xl backdrop-blur-md sm:bottom-6 ${
             toast.tone === 'error'
               ? 'border-rose-500/40 bg-[#261216]/95 text-rose-100'
               : toast.tone === 'ok'

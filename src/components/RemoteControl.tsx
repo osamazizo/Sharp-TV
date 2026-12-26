@@ -49,6 +49,7 @@ interface RemoteControlProps {
   ledPulseId: number;
   turboRepeatMs: number;
   showSignalCode: boolean;
+  showToolbar?: boolean;
   onPress: (button: RemoteButtonConfig) => void;
   onEditButton: (button: RemoteButtonConfig) => void;
   onToggleEditMode: () => void;
@@ -63,6 +64,7 @@ export function RemoteControl({
   ledPulseId,
   turboRepeatMs,
   showSignalCode,
+  showToolbar = true,
   onPress,
   onEditButton,
   onToggleEditMode,
@@ -179,24 +181,26 @@ export function RemoteControl({
   return (
     <div className="mx-auto w-full max-w-[356px]">
       {/* Mode toolbar above remote body */}
-      <div className="mb-3 flex items-center justify-between gap-2 px-1">
-        <span className="text-xs font-medium text-slate-400">
-          {editMode ? 'اضغط أي زر لتعديل إشارته' : <>وحدة تحكم كاملة · <bdi dir="ltr">Sharp 65&quot;</bdi></>}
-        </span>
-        <button
-          type="button"
-          onClick={onToggleEditMode}
-          aria-pressed={editMode}
-          className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E60012]/70 ${
-            editMode
-              ? 'bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/40'
-              : 'bg-[#181C22] text-slate-300 hover:bg-[#222832] hover:text-white ring-1 ring-white/[0.08]'
-          }`}
-        >
-          <Pencil className="h-3.5 w-3.5" />
-          <span>{editMode ? 'إنهاء التعديل' : 'تعديل الإشارات'}</span>
-        </button>
-      </div>
+      {showToolbar ? (
+        <div className="mb-3 flex items-center justify-between gap-2 px-1">
+          <span className="text-xs font-medium text-slate-400">
+            {editMode ? 'اضغط أي زر لتعديل إشارته' : <>وحدة تحكم كاملة · <bdi dir="ltr">Sharp 65&quot;</bdi></>}
+          </span>
+          <button
+            type="button"
+            onClick={onToggleEditMode}
+            aria-pressed={editMode}
+            className={`inline-flex min-h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E60012]/70 ${
+              editMode
+                ? 'bg-amber-400/15 text-amber-300 ring-1 ring-amber-400/40'
+                : 'bg-[#181C22] text-slate-300 hover:bg-[#222832] hover:text-white ring-1 ring-white/[0.08]'
+            }`}
+          >
+            <Pencil className="h-3.5 w-3.5" />
+            <span>{editMode ? 'إنهاء التعديل' : 'تعديل الإشارات'}</span>
+          </button>
+        </div>
+      ) : null}
 
       {/* Physical Remote Chassis */}
       <section
