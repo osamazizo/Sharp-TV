@@ -1,0 +1,6 @@
+{
+  "name": "Sharp AQUOS 65\" Remote",
+  "description": "ريموت كنترول ذكي لشاشة شارب 65 بوصة أندرويد مع اتصال سريع بالواي فاي وتعديل إشارة كل زر بدقة",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
